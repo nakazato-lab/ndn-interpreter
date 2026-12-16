@@ -4,6 +4,7 @@ from pathlib import Path
 import signal
 
 import grpc
+from grpc_health.v1 import health, health_pb2_grpc
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -47,7 +48,9 @@ async def serve(port, source):
     server = grpc.aio.server(options=[('grpc.max_receive_message_length', -1),
                                      ('grpc.max_send_message_length', -1)])
     try:
+        health_servicer = health.aio.HealthServicer()
         interpreter_pb2_grpc.add_InterpreterServicer_to_server(InterpreterService(source), server)
+        health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
         if not server.add_insecure_port(f'0.0.0.0:{port}'):
             raise RuntimeError(f'Cannot bind gRPC port {port}')
         await server.start()
@@ -59,6 +62,7 @@ async def serve(port, source):
         try:
             await stop.wait()
         finally:
+            await health_servicer.enter_graceful_shutdown()
             await server.stop(grace=2)
     finally:
         if provider is not None:
