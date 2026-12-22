@@ -13,6 +13,20 @@ from .runtime import DeployedFunction
 from .tracing import setup_tracing
 
 LOG = logging.getLogger(__name__)
+MEMORY_PEAK_PATH = Path('/sys/fs/cgroup/memory.peak')
+
+
+def _log_memory_peak(source_name):
+    try:
+        peak_bytes = int(MEMORY_PEAK_PATH.read_text(encoding='ascii'))
+        if peak_bytes < 0:
+            raise ValueError('memory.peak must be nonnegative')
+    except (OSError, ValueError) as exc:
+        LOG.warning('Could not read memory.peak after executing %r: %s', source_name, exc)
+        return
+
+    LOG.info('Container memory peak after %r: %d bytes (%.2f MiB)',
+             source_name, peak_bytes, peak_bytes / 1024**2)
 
 
 class InterpreterService(interpreter_pb2_grpc.InterpreterServicer):
@@ -32,6 +46,7 @@ class InterpreterService(interpreter_pb2_grpc.InterpreterServicer):
                     self.program = DeployedFunction.load(self.source.read_text(encoding='utf-8'), self.source)
                 result = await asyncio.wait_for(
                     self.program.execute(list(request.args)), timeout=context.time_remaining())
+                _log_memory_peak(self.source.name)
                 if isinstance(result, bytes):
                     return interpreter_pb2.ExecutionResult(binary=result)
                 return interpreter_pb2.ExecutionResult(text=result)
